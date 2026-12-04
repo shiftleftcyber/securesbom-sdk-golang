@@ -358,3 +358,33 @@ func (r *RetryingClient) VerifySBOM(ctx context.Context, req VerifyCMDRequest) (
 	})
 	return result, err
 }
+
+func (r *RetryingClient) GenerateKeyWithOptions(ctx context.Context, opts GenerateKeyOptions) (*GenerateKeyCMDResponse, error) {
+	var result *GenerateKeyCMDResponse
+	err := WithRetry(ctx, r.retryConfig, func() error {
+		var err error
+		result, err = r.client.GenerateKeyWithOptions(ctx, opts)
+		return err
+	})
+	return result, err
+}
+
+func (r *RetryingClient) SignAttestation(ctx context.Context, req SignAttestationRequest) (*SignAttestationResponse, error) {
+	var result *SignAttestationResponse
+	err := WithRetry(ctx, r.retryConfig, func() error {
+		var err error
+		result, err = r.client.SignAttestation(ctx, req)
+		return err
+	})
+	return result, err
+}
+
+func (r *RetryingClient) VerifyAttestation(ctx context.Context, req VerifyAttestationRequest) (*VerifyAttestationResult, error) {
+	var result *VerifyAttestationResult
+	err := WithRetry(ctx, r.retryConfig, func() error {
+		var err error
+		result, err = r.client.VerifyAttestation(ctx, req)
+		return err
+	})
+	return result, err
+}

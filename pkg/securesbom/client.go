@@ -73,11 +73,14 @@ type ClientInterface interface {
 	ListKeys(ctx context.Context) (*KeyListResponse, error)
 	GenerateKey(ctx context.Context) (*GenerateKeyCMDResponse, error)
 	GenerateKeyWithBackend(ctx context.Context, backend string) (*GenerateKeyCMDResponse, error)
+	GenerateKeyWithOptions(ctx context.Context, opts GenerateKeyOptions) (*GenerateKeyCMDResponse, error)
 	GetPublicKey(ctx context.Context, keyID string) (string, error)
 	SignSBOM(ctx context.Context, keyID string, sbom interface{}) (*SignResultAPIResponseV2, error)
 	SignSBOMWithOptions(ctx context.Context, keyID string, sbom interface{}, opts SignOptions) (*SignResultAPIResponseV2, error)
 	SignDigest(ctx context.Context, req SignDigestRequest) (*SignDigestResponse, error)
 	VerifySBOM(ctx context.Context, req VerifyCMDRequest) (*VerifyResultCMDResponse, error)
+	SignAttestation(ctx context.Context, req SignAttestationRequest) (*SignAttestationResponse, error)
+	VerifyAttestation(ctx context.Context, req VerifyAttestationRequest) (*VerifyAttestationResult, error)
 }
 
 func (e *APIError) Error() string {
@@ -233,6 +236,7 @@ func (c *Client) doRequest(ctx context.Context, method, endpoint string, body in
 		// Try to parse structured error response
 		if bodyBytes, err := io.ReadAll(resp.Body); err == nil && len(bodyBytes) > 0 {
 			var errorResp struct {
+				Code      string `json:"code"`
 				Message   string `json:"message"`
 				Details   string `json:"details"`
 				RequestID string `json:"request_id"`
@@ -245,6 +249,7 @@ func (c *Client) doRequest(ctx context.Context, method, endpoint string, body in
 				} else if errorResp.Error != "" {
 					apiErr.Message = errorResp.Error
 				}
+				apiErr.Code = errorResp.Code
 				apiErr.Details = errorResp.Details
 				apiErr.RequestID = errorResp.RequestID
 			}
@@ -375,6 +380,7 @@ func (c *Client) ListKeys(ctx context.Context) (*KeyListResponse, error) {
 			KMSPath:         apiKey.KMSPath,
 			ProtectionLevel: apiKey.ProtectionLevel,
 			Purpose:         apiKey.Purpose,
+			KeyType:         apiKey.KeyType,
 		}
 	}
 
@@ -383,18 +389,30 @@ func (c *Client) ListKeys(ctx context.Context) (*KeyListResponse, error) {
 
 func (c *Client) GenerateKey(ctx context.Context) (*GenerateKeyCMDResponse, error) {
 	// Default behavior: no backend specified → server uses default (HSM/KMS)
-	return c.generateKey(ctx, "")
+	return c.generateKey(ctx, GenerateKeyOptions{})
 }
 
 func (c *Client) GenerateKeyWithBackend(ctx context.Context, backend string) (*GenerateKeyCMDResponse, error) {
-	return c.generateKey(ctx, backend)
+	return c.generateKey(ctx, GenerateKeyOptions{Backend: backend})
 }
 
-func (c *Client) generateKey(ctx context.Context, backend string) (*GenerateKeyCMDResponse, error) {
+// GenerateKeyWithOptions creates a key with an explicit backend, key type
+// and protection level. Use KeyType KeyTypeAttestation for a key that signs
+// attestations; the default is KeyTypeSigning.
+func (c *Client) GenerateKeyWithOptions(ctx context.Context, opts GenerateKeyOptions) (*GenerateKeyCMDResponse, error) {
+	switch opts.KeyType {
+	case "", KeyTypeSigning, KeyTypeAttestation:
+	default:
+		return nil, fmt.Errorf("key type must be %q or %q", KeyTypeSigning, KeyTypeAttestation)
+	}
+	return c.generateKey(ctx, opts)
+}
+
+func (c *Client) generateKey(ctx context.Context, opts GenerateKeyOptions) (*GenerateKeyCMDResponse, error) {
 	var body interface{}
 
-	if backend != "" {
-		body = generateKeyRequest{Backend: backend}
+	if opts != (GenerateKeyOptions{}) {
+		body = generateKeyRequest{Backend: opts.Backend, KeyType: opts.KeyType, ProtectionLevel: opts.ProtectionLevel}
 	} else {
 		body = nil
 	}
@@ -425,6 +443,7 @@ func (c *Client) generateKey(ctx context.Context, backend string) (*GenerateKeyC
 		Backend:         apiResp.Backend,
 		ProtectionLevel: apiResp.ProtectionLevel,
 		Purpose:         apiResp.Purpose,
+		KeyType:         apiResp.KeyType,
 	}, nil
 }
 
