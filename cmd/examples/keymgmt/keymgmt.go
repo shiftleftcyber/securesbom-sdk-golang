@@ -124,9 +124,14 @@ func runGenerateCommand(args []string) {
 	timeout := fs.Duration("timeout", 30*time.Second, "Request timeout")
 	quiet := fs.Bool("quiet", false, "Suppress progress output")
 	filesystemKey := fs.Bool("filesystemKey", false, "Generate filesystem-backed key (NOT FOR PRODUCTION USE)")
+	keyType := fs.String("key-type", securesbom.KeyTypeSigning, "Key type: signing (SBOMs and digests) or attestation (attestations only)")
+	protectionLevel := fs.String("protection-level", "", "Optional KMS protection level: SOFTWARE (default) or HSM")
 	err := fs.Parse(args)
 	if err != nil {
 		log.Fatalf("failed to runGenerateCommand: %v", err)
+	}
+	if *keyType != securesbom.KeyTypeSigning && *keyType != securesbom.KeyTypeAttestation {
+		log.Fatal("Error: -key-type must be 'signing' or 'attestation'")
 	}
 
 	// Validate output format
@@ -144,7 +149,7 @@ func runGenerateCommand(args []string) {
 	defer cancel()
 
 	if !*quiet {
-		fmt.Fprintf(os.Stderr, "Generating new signing key...\n")
+		fmt.Fprintf(os.Stderr, "Generating new %s key...\n", *keyType)
 	}
 
 	var backend string
@@ -160,7 +165,11 @@ func runGenerateCommand(args []string) {
 
 	var key *securesbom.GenerateKeyCMDResponse
 
-	key, err = client.GenerateKeyWithBackend(ctx, backend)
+	key, err = client.GenerateKeyWithOptions(ctx, securesbom.GenerateKeyOptions{
+		Backend:         backend,
+		KeyType:         *keyType,
+		ProtectionLevel: *protectionLevel,
+	})
 
 	if err != nil {
 		log.Fatalf("Error generating key: %v", err)
@@ -258,7 +267,7 @@ func outputKeysTable(result *securesbom.KeyListResponse) {
 		_ = w.Flush()
 	}()
 
-	_, _ = fmt.Fprintf(w, "KEY ID\tCREATED\tALGORITHM\tBACKEND\tPROTECTION LEVEL\tPURPOSE\n")
+	_, _ = fmt.Fprintf(w, "KEY ID\tCREATED\tALGORITHM\tBACKEND\tPROTECTION LEVEL\tKEY TYPE\n")
 	_, _ = fmt.Fprintf(w, "------\t-------\t---------\t---------\t---------\t---------\n")
 
 	for _, key := range result.Keys {
@@ -268,7 +277,7 @@ func outputKeysTable(result *securesbom.KeyListResponse) {
 			algorithm = "default"
 		}
 		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", key.ID, createdAt, algorithm, key.Backend, key.ProtectionLevel,
-			key.Purpose)
+			keyTypeLabel(key))
 	}
 
 	if len(result.Keys) == 0 {
@@ -294,10 +303,23 @@ func outputGeneratedKeyTable(key *securesbom.GenerateKeyCMDResponse) {
 
 	fmt.Printf("Backend: %s\n", key.Backend)
 	fmt.Printf("Protection Level: %s\n", key.ProtectionLevel)
-	fmt.Printf("Purpose: %s\n", key.Purpose)
+	fmt.Printf("Key Type: %s\n", keyTypeLabel(*key))
 
+	if key.KeyType == securesbom.KeyTypeAttestation {
+		fmt.Printf("\nYou can now use this key ID to sign attestations:\n")
+		fmt.Printf("  attest sign -key-id %s -sbom your-sbom.json -subject-name your-artifact -artifact path/to/artifact\n", key.ID)
+		return
+	}
 	fmt.Printf("\nYou can now use this key ID for signing:\n")
 	fmt.Printf("  sign -key-id %s -sbom your-sbom.json\n", key.ID)
+}
+
+// keyTypeLabel prefers key_type and falls back to the deprecated purpose.
+func keyTypeLabel(key securesbom.GenerateKeyCMDResponse) string {
+	if key.KeyType != "" {
+		return key.KeyType
+	}
+	return key.Purpose
 }
 
 // outputJSON outputs data in JSON format
@@ -320,7 +342,7 @@ USAGE:
 
 COMMANDS:
   list                List all available signing keys
-  generate            Generate a new signing key
+  generate            Generate a new signing or attestation key
   public <key-id>     Get the public key for a specific key ID
   help                Show this help message
 
@@ -334,6 +356,8 @@ LIST OPTIONS:
 GENERATE OPTIONS:
   -output string      Output format: table, json (default: table)
   -filesystemKey      Generate filesystem-backed key (NOT FOR PRODUCTION USE)
+  -key-type string    signing (default) or attestation
+  -protection-level   SOFTWARE (default) or HSM
   -save-public string Save public key to file
   -api-key string     API key (or set SECURE_SBOM_API_KEY)
   -base-url string    API base URL (or set SECURE_SBOM_BASE_URL)
@@ -356,6 +380,9 @@ EXAMPLES:
 
   # Generate a new key
   keymgmt generate
+
+  # Generate an attestation key (for attest sign)
+  keymgmt generate -key-type attestation
 
   # Generate a new key and save public key to file
   keymgmt generate -save-public public.pem

@@ -20,7 +20,10 @@ and integrity
 - **Verify Signatures**: Validate signed SBOMs to ensure they haven
 been tampered with
 
-- **Key Management**: Generate, list, and retrieve signing keys
+- **Sign and Verify Attestations**: Bind an SBOM to the exact artifact it
+describes, then verify it against the artifact you have
+
+- **Key Management**: Generate, list, and retrieve signing and attestation keys
 
 - **Production Ready**: Comprehensive error handling and testing
 
@@ -159,6 +162,50 @@ if result.Valid {
 }
 ```
 
+### Signing and Verifying an Attestation
+
+An attestation signs the SBOM together with the SHA-256 digest of the
+artifact it describes. Verification checks the signature and that the
+artifact you are about to use is the one that was signed. Attestations need
+an attestation key (`GenerateKeyWithOptions` with `KeyTypeAttestation`); a
+standard signing key is rejected with `key_purpose_mismatch`.
+
+```go
+// Producer: sign the SBOM for this exact artifact
+digest, _ := securesbom.SHA256File("target/app.jar")
+sbom, _ := securesbom.LoadSBOMFromFile("app.cdx.json")
+
+signed, err := client.SignAttestation(ctx, securesbom.SignAttestationRequest{
+    KeyID:   "attestation-key-id",
+    Subject: []securesbom.AttestationSubject{securesbom.NewSHA256Subject("app.jar", digest)},
+    SBOM:    sbom,
+    // PredicateSignature: securesbom.PredicateSignatureEmbedded, // optional; default is none
+})
+if err != nil {
+    log.Fatal(err)
+}
+// Publish signed.Attestation (the DSSE envelope) next to the artifact.
+
+// Consumer: verify against the digest of the artifact YOU have
+expected, _ := securesbom.SHA256File("downloaded/app.jar")
+result, err := client.VerifyAttestation(ctx, securesbom.VerifyAttestationRequest{
+    KeyID:          "attestation-key-id",
+    Attestation:    signed.Attestation,
+    ExpectedSHA256: expected,
+})
+if err != nil {
+    log.Fatal(err) // request, auth or key errors
+}
+if !result.Verified {
+    // e.g. subject_mismatch, signature_invalid, key_mismatch
+    log.Fatalf("attestation not verified: %s", result.Code)
+}
+```
+
+A failed verification is a result (`Verified: false` with a `Code`), not an
+error, so you can gate on it. Never take the expected digest from the
+attestation itself.
+
 ### Key Management
 
 ```go
@@ -182,6 +229,15 @@ if err != nil {
     log.Fatal(err)
 }
 fmt.Printf("New key ID: %s\n", newKey.ID)
+
+// Generate an attestation key
+attKey, err := client.GenerateKeyWithOptions(ctx, securesbom.GenerateKeyOptions{
+    KeyType: securesbom.KeyTypeAttestation,
+})
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Printf("Attestation key ID: %s (%s)\n", attKey.ID, attKey.KeyType)
 
 // Get public key
 publicKey, err := client.GetPublicKey(ctx, newKey.ID)
@@ -322,6 +378,20 @@ export SECURE_SBOM_API_KEY="your-api-key"
 ./bin/healthcheck -base-url https://custom.api.example.com
 ```
 
+### Sign and Verify an Attestation
+
+```bash
+# Create an attestation key once
+./bin/keymgmt generate -key-type attestation
+
+# Sign the SBOM for the exact artifact it describes
+./bin/attest sign -key-id $ATT_KEY_ID -sbom app.cdx.json \
+  -subject-name app.jar -artifact target/app.jar -output app.att.json
+
+# Verify against the artifact you have (exit code 1 when not verified)
+./bin/attest verify -key-id $ATT_KEY_ID -attestation app.att.json -artifact target/app.jar
+```
+
 ### Manage Keys
 
 ```bash
@@ -330,6 +400,9 @@ export SECURE_SBOM_API_KEY="your-api-key"
 
 # Generate new key
 ./bin/keymgmt generate
+
+# Generate an attestation key
+./bin/keymgmt generate -key-type attestation
 
 # Get public key
 ./bin/keymgmt public my-key-123 -output public.pem
@@ -393,11 +466,16 @@ type ClientInterface interface {
     // Key management
     ListKeys(ctx context.Context) (*KeyListResponse, error)
     GenerateKey(ctx context.Context) (*GeneratedKey, error)
+    GenerateKeyWithOptions(ctx context.Context, opts GenerateKeyOptions) (*GenerateKeyCMDResponse, error)
     GetPublicKey(ctx context.Context, keyID string) (string, error)
 
     // SBOM operations
     SignSBOM(ctx context.Context, keyID string, sbom interface{}) (*SignResult, error)
     VerifySBOM(ctx context.Context, keyID string, signedSBOM interface{}) (*VerifyResult, error)
+
+    // Attestations
+    SignAttestation(ctx context.Context, req SignAttestationRequest) (*SignAttestationResponse, error)
+    VerifyAttestation(ctx context.Context, req VerifyAttestationRequest) (*VerifyAttestationResult, error)
 }
 ```
 

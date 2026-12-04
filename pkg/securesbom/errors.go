@@ -29,7 +29,10 @@ const (
 
 // APIError represents an error response from the API
 type APIError struct {
-	StatusCode     int           `json:"status_code"`
+	StatusCode int `json:"status_code"`
+	// Code is the API's machine-readable error code, when it returns one
+	// (for example "key_purpose_mismatch" or "subject_mismatch").
+	Code           string        `json:"code,omitempty"`
 	Message        string        `json:"message"`
 	Details        string        `json:"details,omitempty"`
 	RequestID      string        `json:"request_id,omitempty"`

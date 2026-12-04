@@ -46,6 +46,7 @@ type GenerateKeyCMDResponse struct {
 	KMSPath         string    `json:"kms_path,omitempty"`
 	ProtectionLevel string    `json:"protection_level,omitempty"`
 	Purpose         string    `json:"purpose,omitempty"`
+	KeyType         string    `json:"key_type,omitempty"`
 }
 
 type KeyListResponse struct {
@@ -60,6 +61,7 @@ type ListKeysAPIResponse struct {
 	KMSPath         string    `json:"kms_path,omitempty"`
 	ProtectionLevel string    `json:"protection_level,omitempty"`
 	Purpose         string    `json:"purpose,omitempty"`
+	KeyType         string    `json:"key_type,omitempty"`
 }
 
 type GenerateKeyAPIReponse struct {
@@ -71,6 +73,7 @@ type GenerateKeyAPIReponse struct {
 	KMSPath         string    `json:"kms_path,omitempty"`
 	ProtectionLevel string    `json:"protection_level,omitempty"`
 	Purpose         string    `json:"purpose,omitempty"`
+	KeyType         string    `json:"key_type,omitempty"`
 }
 
 type PublicKeyAPIResponse struct {
@@ -145,7 +148,17 @@ type VerifyCMDRequest struct {
 }
 
 type generateKeyRequest struct {
-	Backend string `json:"backend,omitempty"`
+	Backend         string `json:"backend,omitempty"`
+	KeyType         string `json:"key_type,omitempty"`
+	ProtectionLevel string `json:"protection_level,omitempty"`
+}
+
+// GenerateKeyOptions selects how a key is created. Empty fields use the
+// API defaults (gcp-kms backend, SOFTWARE protection, signing key).
+type GenerateKeyOptions struct {
+	Backend         string
+	KeyType         string
+	ProtectionLevel string
 }
 
 type SignOptions struct {

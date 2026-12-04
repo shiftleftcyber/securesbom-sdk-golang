@@ -53,6 +53,14 @@ builds:
     goarch: *build_goarch
     ignore: *build_ignore
     ldflags: *build_ldflags
+  - id: attest
+    main: ./cmd/examples/attest
+    binary: attest
+    env: *build_env
+    goos: *build_goos
+    goarch: *build_goarch
+    ignore: *build_ignore
+    ldflags: *build_ldflags
 
 archives:
   - ids:
@@ -60,6 +68,7 @@ archives:
       - digest
       - verify
       - keymgmt
+      - attest
     formats:
       - tar.gz
     format_overrides:

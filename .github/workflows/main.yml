@@ -167,6 +167,7 @@ jobs:
           go build -ldflags "$LDFLAGS" -o "dist/digest-${GOOS}-${GOARCH}${EXT}" ./cmd/examples/digest/
           go build -ldflags "$LDFLAGS" -o "dist/verify-${GOOS}-${GOARCH}${EXT}" ./cmd/examples/verify/
           go build -ldflags "$LDFLAGS" -o "dist/keymgmt-${GOOS}-${GOARCH}${EXT}" ./cmd/examples/keymgmt/
+          go build -ldflags "$LDFLAGS" -o "dist/attest-${GOOS}-${GOARCH}${EXT}" ./cmd/examples/attest/
 
       - name: Create archives
         run: |
