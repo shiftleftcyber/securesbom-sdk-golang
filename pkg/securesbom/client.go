@@ -412,7 +412,7 @@ func (c *Client) generateKey(ctx context.Context, opts GenerateKeyOptions) (*Gen
 	var body interface{}
 
 	if opts != (GenerateKeyOptions{}) {
-		body = generateKeyRequest{Backend: opts.Backend, KeyType: opts.KeyType, ProtectionLevel: opts.ProtectionLevel}
+		body = generateKeyRequest(opts)
 	} else {
 		body = nil
 	}
