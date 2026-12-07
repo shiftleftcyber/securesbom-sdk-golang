@@ -141,6 +141,7 @@ jobs:
           ./bin/sign -help
           ./bin/verify -help
           ./bin/keymgmt help
+          ./bin/attest help
 
   docs:
     name: Build Documentation
