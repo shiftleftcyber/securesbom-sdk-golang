@@ -4,18 +4,59 @@ package securesbom // import "github.com/shiftleftcyber/securesbom-sdk-golang/v2
 CONSTANTS
 
 const (
+	// KeyTypeSigning keys sign SBOMs and digests (the default).
+	KeyTypeSigning = "signing"
+	// KeyTypeAttestation keys sign attestations only.
+	KeyTypeAttestation = "attestation"
+)
+    Key types accepted by GenerateKeyWithOptions.
+
+const (
+	// PredicateSignatureNone adds no SBOM-level signature: the attestation
+	// signature covers the SBOM. This is the API default.
+	PredicateSignatureNone = "none"
+	// PredicateSignatureEmbedded embeds an SBOM signature (CycloneDX, AI-SBOM).
+	PredicateSignatureEmbedded = "embedded"
+	// PredicateSignatureDetached returns a separate SBOM signature (CycloneDX, SPDX).
+	PredicateSignatureDetached = "detached"
+)
+    Predicate signature modes for SignAttestation.
+
+const (
+	AttestationMediaType   = "application/vnd.dsse.envelope.v1+json"
+	AttestationPayloadType = "application/vnd.in-toto+json"
+	InTotoStatementType    = "https://in-toto.io/Statement/v1"
+)
+    Attestation media and payload types (profile securesbom-attestation-v1).
+
+const (
+	AttestationCodeInvalidEnvelope           = "invalid_envelope"
+	AttestationCodeKeyMismatch               = "key_mismatch"
+	AttestationCodeSignatureInvalid          = "signature_invalid"
+	AttestationCodePayloadNotCanonical       = "payload_not_canonical"
+	AttestationCodeInvalidStatement          = "invalid_statement"
+	AttestationCodeUnsupportedPredicateType  = "unsupported_predicate_type"
+	AttestationCodeSubjectMismatch           = "subject_mismatch"
+	AttestationCodePredicateSignatureInvalid = "predicate_signature_invalid"
+)
+    Verification result codes returned when an attestation does not verify.
+    VerifyAttestation reports these as VerifyAttestationResult{Verified: false};
+    any other API error is returned as an error.
+
+const (
 	DefaultTimeout = 30 * time.Second
 	UserAgent      = "secure-sbom-sdk-go/2.0"
 	KeyBackendFile = "file"
 	KeyBackendKMS  = "gcp-kms"
 )
 const (
-	API_VERSION              = "/api/v1"
-	API_VERSION_V2           = "/api/v2"
-	API_ENDPOINT_HEALTHCHECK = "/infra/healthcheck"
-	API_ENDPOINT_KEYS        = "/keys"
-	API_ENDPOINT_SBOM        = "/sbom"
-	API_ENDPOING_DIGEST      = "/digest"
+	API_VERSION               = "/api/v1"
+	API_VERSION_V2            = "/api/v2"
+	API_ENDPOINT_HEALTHCHECK  = "/infra/healthcheck"
+	API_ENDPOINT_KEYS         = "/keys"
+	API_ENDPOINT_SBOM         = "/sbom"
+	API_ENDPOING_DIGEST       = "/digest"
+	API_ENDPOINT_ATTESTATIONS = "/attestations"
 
 	DEFAULT_SECURE_SBOM_BASE_URL = "https://secure-sbom-api-prod-gateway-dhncnyq8.uc.gateway.dev"
 
@@ -41,12 +82,22 @@ FUNCTIONS
 func GetVersion() string
     GetVersion returns the SDK version
 
+func SHA256File(path string) (string, error)
+    SHA256File returns the lowercase hex SHA-256 of a file, for use as an
+    attestation subject digest or an expected digest.
+
+func SHA256Hex(r io.Reader) (string, error)
+    SHA256Hex returns the lowercase hex SHA-256 of everything read from r.
+
 func WithRetry(ctx context.Context, config RetryConfig, fn func() error) error
 
 TYPES
 
 type APIError struct {
-	StatusCode     int           `json:"status_code"`
+	StatusCode int `json:"status_code"`
+	// Code is the API's machine-readable error code, when it returns one
+	// (for example "key_purpose_mismatch" or "subject_mismatch").
+	Code           string        `json:"code,omitempty"`
 	Message        string        `json:"message"`
 	Details        string        `json:"details,omitempty"`
 	RequestID      string        `json:"request_id,omitempty"`
@@ -69,6 +120,35 @@ type APIErrorResponse struct {
 }
     APIErrorResponse represents error responses from the API
 
+type AttestationChecks struct {
+	Signature          string `json:"signature"`
+	PayloadCanonical   string `json:"payload_canonical"`
+	SubjectMatch       string `json:"subject_match"`
+	PredicateSignature string `json:"predicate_signature"`
+}
+    AttestationChecks reports each verification check: "valid", or "not_present"
+    for a predicate signature that was not requested.
+
+type AttestationStatement struct {
+	Type          string               `json:"_type"`
+	Subject       []AttestationSubject `json:"subject"`
+	PredicateType string               `json:"predicateType"`
+	Predicate     json.RawMessage      `json:"predicate"`
+}
+    AttestationStatement is the decoded in-toto Statement inside an envelope.
+
+type AttestationSubject struct {
+	Name   string            `json:"name"`
+	Digest map[string]string `json:"digest"`
+}
+    AttestationSubject identifies an artifact the SBOM describes.
+
+func NewSHA256Subject(name, sha256Hex string) AttestationSubject
+    NewSHA256Subject returns a subject with a lowercase hex sha256 digest.
+
+func (s AttestationSubject) SHA256() string
+    SHA256 returns the subject's sha256 digest, or "".
+
 type Client struct {
 	// Has unexported fields.
 }
@@ -79,6 +159,11 @@ func (c *Client) GenerateKey(ctx context.Context) (*GenerateKeyCMDResponse, erro
 
 func (c *Client) GenerateKeyWithBackend(ctx context.Context, backend string) (*GenerateKeyCMDResponse, error)
 
+func (c *Client) GenerateKeyWithOptions(ctx context.Context, opts GenerateKeyOptions) (*GenerateKeyCMDResponse, error)
+    GenerateKeyWithOptions creates a key with an explicit backend, key type
+    and protection level. Use KeyType KeyTypeAttestation for a key that signs
+    attestations; the default is KeyTypeSigning.
+
 func (c *Client) GetPublicKey(ctx context.Context, keyID string) (string, error)
     GetPublicKey retrieves the public key for a specific key ID
 
@@ -86,11 +171,24 @@ func (c *Client) HealthCheck(ctx context.Context) error
 
 func (c *Client) ListKeys(ctx context.Context) (*KeyListResponse, error)
 
+func (c *Client) SignAttestation(ctx context.Context, req SignAttestationRequest) (*SignAttestationResponse, error)
+    SignAttestation signs an SBOM together with the digests of the artifacts it
+    describes, returning a DSSE envelope (POST /api/v2/attestations/sign).
+
 func (c *Client) SignDigest(ctx context.Context, req SignDigestRequest) (*SignDigestResponse, error)
 
 func (c *Client) SignSBOM(ctx context.Context, keyID string, sbom interface{}) (*SignResultAPIResponseV2, error)
 
 func (c *Client) SignSBOMWithOptions(ctx context.Context, keyID string, sbom interface{}, opts SignOptions) (*SignResultAPIResponseV2, error)
+
+func (c *Client) VerifyAttestation(ctx context.Context, req VerifyAttestationRequest) (*VerifyAttestationResult, error)
+    VerifyAttestation verifies an attestation against the producer's key and the
+    caller's own artifact digest (POST /api/v2/attestations/verify).
+
+    A verification failure (bad signature, wrong artifact, wrong key,
+    ...) is not an error: it returns a result with Verified false and Code set.
+    Errors are reserved for invalid requests, authentication, missing keys and
+    transport failures.
 
 func (c *Client) VerifySBOM(ctx context.Context, req VerifyCMDRequest) (*VerifyResultCMDResponse, error)
     VerifySBOM verifies a signed SBOM using the specified key
@@ -100,11 +198,14 @@ type ClientInterface interface {
 	ListKeys(ctx context.Context) (*KeyListResponse, error)
 	GenerateKey(ctx context.Context) (*GenerateKeyCMDResponse, error)
 	GenerateKeyWithBackend(ctx context.Context, backend string) (*GenerateKeyCMDResponse, error)
+	GenerateKeyWithOptions(ctx context.Context, opts GenerateKeyOptions) (*GenerateKeyCMDResponse, error)
 	GetPublicKey(ctx context.Context, keyID string) (string, error)
 	SignSBOM(ctx context.Context, keyID string, sbom interface{}) (*SignResultAPIResponseV2, error)
 	SignSBOMWithOptions(ctx context.Context, keyID string, sbom interface{}, opts SignOptions) (*SignResultAPIResponseV2, error)
 	SignDigest(ctx context.Context, req SignDigestRequest) (*SignDigestResponse, error)
 	VerifySBOM(ctx context.Context, req VerifyCMDRequest) (*VerifyResultCMDResponse, error)
+	SignAttestation(ctx context.Context, req SignAttestationRequest) (*SignAttestationResponse, error)
+	VerifyAttestation(ctx context.Context, req VerifyAttestationRequest) (*VerifyAttestationResult, error)
 }
 
 type ClientOption func(*Config)
@@ -140,6 +241,23 @@ func (b *ConfigBuilder) WithTimeout(timeout time.Duration) *ConfigBuilder
 
 func (b *ConfigBuilder) WithUserAgent(userAgent string) *ConfigBuilder
 
+type DSSEEnvelope struct {
+	PayloadType string          `json:"payloadType"`
+	Payload     string          `json:"payload"`
+	Signatures  []DSSESignature `json:"signatures"`
+}
+    DSSEEnvelope is a signed attestation: a base64 in-toto Statement plus its
+    signatures. Store and distribute it exactly as returned.
+
+func (e DSSEEnvelope) DecodeStatement() (*AttestationStatement, error)
+    DecodeStatement decodes the envelope payload. It does not verify anything.
+
+type DSSESignature struct {
+	KeyID string `json:"keyid"`
+	Sig   string `json:"sig"`
+}
+    DSSESignature is one signature in a DSSE envelope.
+
 type GenerateKeyAPIReponse struct {
 	KeyID           string    `json:"id"`
 	CreatedAt       time.Time `json:"created_at"`
@@ -149,6 +267,7 @@ type GenerateKeyAPIReponse struct {
 	KMSPath         string    `json:"kms_path,omitempty"`
 	ProtectionLevel string    `json:"protection_level,omitempty"`
 	Purpose         string    `json:"purpose,omitempty"`
+	KeyType         string    `json:"key_type,omitempty"`
 }
 
 type GenerateKeyCMDResponse struct {
@@ -160,7 +279,16 @@ type GenerateKeyCMDResponse struct {
 	KMSPath         string    `json:"kms_path,omitempty"`
 	ProtectionLevel string    `json:"protection_level,omitempty"`
 	Purpose         string    `json:"purpose,omitempty"`
+	KeyType         string    `json:"key_type,omitempty"`
 }
+
+type GenerateKeyOptions struct {
+	Backend         string
+	KeyType         string
+	ProtectionLevel string
+}
+    GenerateKeyOptions selects how a key is created. Empty fields use the API
+    defaults (gcp-kms backend, SOFTWARE protection, signing key).
 
 type HTTPClient interface {
 	Do(req *http.Request) (*http.Response, error)
@@ -178,7 +306,15 @@ type ListKeysAPIResponse struct {
 	KMSPath         string    `json:"kms_path,omitempty"`
 	ProtectionLevel string    `json:"protection_level,omitempty"`
 	Purpose         string    `json:"purpose,omitempty"`
+	KeyType         string    `json:"key_type,omitempty"`
 }
+
+type PredicateSignatureInfo struct {
+	Mode  string `json:"mode"`
+	Value string `json:"value,omitempty"`
+}
+    PredicateSignatureInfo reports the SBOM-level signature mode. Value holds
+    the detached signature in detached mode.
 
 type PublicKeyAPIResponse struct {
 	ID              string        `json:"id"`
@@ -229,17 +365,23 @@ func (r *RetryingClient) GenerateKey(ctx context.Context) (*GenerateKeyCMDRespon
 
 func (r *RetryingClient) GenerateKeyWithBackend(ctx context.Context, backend string) (*GenerateKeyCMDResponse, error)
 
+func (r *RetryingClient) GenerateKeyWithOptions(ctx context.Context, opts GenerateKeyOptions) (*GenerateKeyCMDResponse, error)
+
 func (r *RetryingClient) GetPublicKey(ctx context.Context, keyID string) (string, error)
 
 func (r *RetryingClient) HealthCheck(ctx context.Context) error
 
 func (r *RetryingClient) ListKeys(ctx context.Context) (*KeyListResponse, error)
 
+func (r *RetryingClient) SignAttestation(ctx context.Context, req SignAttestationRequest) (*SignAttestationResponse, error)
+
 func (r *RetryingClient) SignDigest(ctx context.Context, req SignDigestRequest) (*SignDigestResponse, error)
 
 func (r *RetryingClient) SignSBOM(ctx context.Context, keyID string, sbom interface{}) (*SignResultAPIResponseV2, error)
 
 func (r *RetryingClient) SignSBOMWithOptions(ctx context.Context, keyID string, sbom interface{}, opts SignOptions) (*SignResultAPIResponseV2, error)
+
+func (r *RetryingClient) VerifyAttestation(ctx context.Context, req VerifyAttestationRequest) (*VerifyAttestationResult, error)
 
 func (r *RetryingClient) VerifySBOM(ctx context.Context, req VerifyCMDRequest) (*VerifyResultCMDResponse, error)
 
@@ -260,6 +402,34 @@ func (s *SBOM) String() string
 func (s *SBOM) WriteToFile(filePath string) error
 
 func (s *SBOM) WriteToWriter(writer io.Writer) error
+
+type SignAttestationRequest struct {
+	// KeyID must be an attestation key (KeyTypeAttestation).
+	KeyID string `json:"key_id"`
+	// Subject lists the artifacts the SBOM describes (1 to 64), each with a
+	// lowercase hex sha256 digest. See NewSHA256Subject and SHA256File.
+	Subject []AttestationSubject `json:"subject"`
+	// SBOM is the unsigned CycloneDX, SPDX or AI-SBOM document: a map, a
+	// json.RawMessage, []byte of JSON, or *SBOM.
+	SBOM interface{} `json:"sbom"`
+	// PredicateSignature is optional: "" or PredicateSignatureNone (default),
+	// PredicateSignatureEmbedded or PredicateSignatureDetached.
+	PredicateSignature string `json:"predicate_signature,omitempty"`
+}
+    SignAttestationRequest is the input to SignAttestation.
+
+type SignAttestationResponse struct {
+	Attestation        DSSEEnvelope           `json:"attestation"`
+	MediaType          string                 `json:"media_type"`
+	PredicateType      string                 `json:"predicate_type"`
+	PredicateSignature PredicateSignatureInfo `json:"predicate_signature"`
+	Subject            []AttestationSubject   `json:"subject"`
+	KeyID              string                 `json:"key_id"`
+	Algorithm          string                 `json:"algorithm"`
+	// StatementSHA256 is the hex SHA-256 of the signed payload bytes.
+	StatementSHA256 string `json:"statement_sha256"`
+}
+    SignAttestationResponse is the result of SignAttestation.
 
 type SignDigestRequest struct {
 	Digest        string `json:"digest"`
@@ -306,6 +476,37 @@ type VerifyAPIRequestV2 struct {
 	SBOM         interface{} `json:"sbom"`
 	SignatureB64 string      `json:"signature_b64"`
 }
+
+type VerifyAttestationRequest struct {
+	// KeyID is the producer's attestation key. A different signer fails
+	// with AttestationCodeKeyMismatch.
+	KeyID string
+	// Attestation is the envelope: DSSEEnvelope, *DSSEEnvelope,
+	// json.RawMessage, []byte or string of JSON. A full SignAttestationResponse
+	// (or its JSON) is also accepted; its envelope is used.
+	Attestation interface{}
+	// ExpectedSHA256 is the hex sha256 of the artifact the caller is about to
+	// use, computed by the caller. Never copy it from the attestation.
+	ExpectedSHA256 string
+	// PredicateSignature optionally carries a detached SBOM signature.
+	PredicateSignature string
+}
+    VerifyAttestationRequest is the input to VerifyAttestation.
+
+type VerifyAttestationResult struct {
+	Verified        bool                `json:"verified"`
+	Code            string              `json:"code,omitempty"`
+	Message         string              `json:"message,omitempty"`
+	KeyID           string              `json:"key_id,omitempty"`
+	Algorithm       string              `json:"algorithm,omitempty"`
+	KeyType         string              `json:"key_type,omitempty"`
+	PredicateType   string              `json:"predicate_type,omitempty"`
+	MatchedSubject  *AttestationSubject `json:"matched_subject,omitempty"`
+	Checks          *AttestationChecks  `json:"checks,omitempty"`
+	StatementSHA256 string              `json:"statement_sha256,omitempty"`
+}
+    VerifyAttestationResult is the result of VerifyAttestation. When Verified is
+    false, Code names the first check that failed.
 
 type VerifyCMDRequest struct {
 	KeyID        string      `json:"key_id"`
